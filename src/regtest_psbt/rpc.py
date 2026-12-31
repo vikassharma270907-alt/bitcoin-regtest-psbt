@@ -53,7 +53,7 @@ def _validate_rpc_host(host: str) -> str:
     if not cleaned:
         return DEFAULT_RPC_HOST
     bare = cleaned[1:-1] if cleaned.startswith("[") and cleaned.endswith("]") else cleaned
-    if any(ch in bare for ch in ("@", "/", "?", "#", " ", "\t", "\n", "\r")):
+    if any(ch in bare for ch in ("@", "/", "?", "#", "%", " ", "\t", "\n", "\r")):
         raise ValueError(f"Invalid BITCOIN_RPC_HOST: {host!r}")
     if bare.lower() == "localhost":
         return bare
@@ -108,6 +108,8 @@ class RPCConfig:
         object.__setattr__(self, "host", _validate_rpc_host(self.host))
         if not (1 <= self.port <= 65535):
             raise ValueError(f"BITCOIN_RPC_PORT out of range (1-65535): {self.port}")
+        if bool(self.user) != bool(self.password):
+            raise ValueError("Set both BITCOIN_RPC_USER and BITCOIN_RPC_PASS, or neither.")
 
     @classmethod
     def from_env(
@@ -270,6 +272,12 @@ class RegtestRPC:
                 f"Invalid JSON response: {body[:200]!r}",
                 method=method,
             ) from exc
+
+        if not isinstance(data, dict):
+            raise BitcoinRPCError(
+                f"Expected JSON object response, got {type(data).__name__}",
+                method=method,
+            )
 
         if data.get("error") is not None:
             err = data["error"]

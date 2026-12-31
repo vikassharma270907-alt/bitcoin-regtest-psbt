@@ -44,7 +44,7 @@ class MultisigPSBTResult:
     """Full audit record of an idempotent 2-of-3 P2WSH multisig PSBT spend."""
 
     setup: MultisigSetup
-    funding_address: str
+    funding_address: str | None
     funding_txid: str | None
     recipient_address: str
     spend_amount_btc: str
@@ -54,6 +54,7 @@ class MultisigPSBTResult:
     combined_complete: bool
     txid: str
     vsize: int
+    psbt_version: int
     block_hash: str
     confirmations: int
     unsigned_psbt: str
@@ -119,6 +120,13 @@ def ensure_multisig_wallet(
     Idempotent: inspects `listdescriptors` on the watch-only wallet and skips `importdescriptors`
     when both canonical checksummed descriptors are already active.
     """
+    if (
+        len(cosigner_wallets) != 3
+        or len(set(cosigner_wallets)) != 3
+        or any(not w.strip() for w in cosigner_wallets)
+    ):
+        raise ValueError("cosigner_wallets must contain exactly 3 distinct non-empty wallet names.")
+
     client = rpc if rpc is not None else RegtestRPC()
     client.assert_regtest()
     key_expressions_list: list[str] = []
@@ -134,6 +142,7 @@ def ensure_multisig_wallet(
     existing = {
         entry.get("desc", "")
         for entry in watch.call("listdescriptors", False).get("descriptors", [])
+        if entry.get("active", True) is not False
     }
 
     requests: list[dict[str, Any]] = []
@@ -184,6 +193,7 @@ def run_multisig_psbt_flow(
     recipient_wallet: str = DEFAULT_RECIPIENT_WALLET,
     spend_amount_btc: Decimal = DEFAULT_SPEND_AMOUNT_BTC,
     fee_rate_sat_vb: int = DEFAULT_FEE_RATE_SAT_VB,
+    signing_indices: tuple[int, int] = (0, 1),
 ) -> MultisigPSBTResult:
     """Create, partially sign (2 of 3), combine, finalize, verify, and broadcast a multisig PSBT.
 
@@ -195,6 +205,14 @@ def run_multisig_psbt_flow(
         )
     if fee_rate_sat_vb <= 0:
         raise ValueError(f"fee_rate_sat_vb must be positive, got {fee_rate_sat_vb}")
+    if (
+        len(signing_indices) != 2
+        or len(set(signing_indices)) != 2
+        or any(i not in (0, 1, 2) for i in signing_indices)
+    ):
+        raise ValueError(
+            f"signing_indices must be 2 distinct indices in (0, 1, 2), got {signing_indices!r}"
+        )
 
     client = rpc if rpc is not None else RegtestRPC()
     client.assert_regtest()
@@ -205,21 +223,22 @@ def run_multisig_psbt_flow(
     )
 
     watch = client.for_wallet(watch_wallet)
-    signer_1 = client.for_wallet(cosigner_wallets[0])
-    signer_2 = client.for_wallet(cosigner_wallets[1])
+    signer_1 = client.for_wallet(cosigner_wallets[signing_indices[0]])
+    signer_2 = client.for_wallet(cosigner_wallets[signing_indices[1]])
     recipient = client.ensure_wallet(recipient_wallet)
 
-    funding_address: str = watch.call("getnewaddress", "multisig_deposit", "bech32")
+    funding_address: str | None = None
     funding_txid: str | None = None
 
     watch_balance = Decimal(str(watch.call("getbalance")))
     min_required = spend_amount_btc + Decimal("0.01")
     if watch_balance < min_required:
+        funding_address = watch.call("getnewaddress", "multisig_deposit", "bech32")
         # Mine coinbase blocks directly to the watch-only P2WSH address when funding is needed.
         client.ensure_funded(watch, min_required, address=funding_address)
-        unspent = watch.call("listunspent", 1)
-        if unspent:
-            funding_txid = str(unspent[0]["txid"])
+        funded_utxos = watch.call("listunspent", 1, 9999999, [funding_address])
+        if funded_utxos:
+            funding_txid = str(funded_utxos[0]["txid"])
 
     recipient_address: str = recipient.call("getnewaddress", "multisig_payout", "bech32")
     change_address: str = watch.call("getrawchangeaddress", "bech32")
@@ -237,6 +256,7 @@ def run_multisig_psbt_flow(
     )
     unsigned_psbt: str = funded["psbt"]
     fee_btc = Decimal(str(funded["fee"]))
+    psbt_version = int(client.call("decodepsbt", unsigned_psbt).get("psbt_version", 0))
 
     # Sign independently on two separate cosigner wallets without finalizing.
     signed_1 = signer_1.call("walletprocesspsbt", unsigned_psbt, True, "ALL", True, False)
@@ -263,9 +283,10 @@ def run_multisig_psbt_flow(
         raise RuntimeError(f"Multisig transaction rejected by mempool policy: {mempool_check!r}")
 
     txid: str = client.call("sendrawtransaction", final_hex)
-    block_hash = client.mine_blocks(1, funding_address)[0]
+    confirm_address: str = signer_1.call("getnewaddress", "mining", "bech32")
+    block_hash = client.mine_blocks(1, confirm_address)[0]
 
-    confirmed = client.call("getrawtransaction", txid, True)
+    confirmed = client.call("getrawtransaction", txid, True, block_hash)
     confirmations = int(confirmed.get("confirmations", 0))
     if confirmations < 1:
         raise RuntimeError(f"Expected >= 1 confirmation for {txid}, got {confirmations}")
@@ -282,6 +303,7 @@ def run_multisig_psbt_flow(
         combined_complete=combined_complete,
         txid=txid,
         vsize=int(decoded["vsize"]),
+        psbt_version=psbt_version,
         block_hash=block_hash,
         confirmations=confirmations,
         unsigned_psbt=unsigned_psbt,

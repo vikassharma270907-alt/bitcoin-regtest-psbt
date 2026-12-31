@@ -33,6 +33,33 @@ ensure_wallet() {
   "${CLI[@]}" createwallet "$wallet" false false "" false true >/dev/null
 }
 
+normalize_amount() {
+  local raw="$1"
+  if [[ "$raw" == .* ]]; then
+    raw="0$raw"
+  fi
+  if [[ ! "$raw" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "Error: invalid BTC amount: $1" >&2
+    exit 1
+  fi
+  if ! jq -en --argjson a "$raw" '$a > 0' >/dev/null; then
+    echo "Error: BTC amount must be > 0, got: $1" >&2
+    exit 1
+  fi
+  echo "$raw"
+}
+
+assert_regtest() {
+  local info chain
+  info=$("${CLI[@]}" getblockchaininfo)
+  chain=$(echo "$info" | jq -r '.chain')
+  if [ "$chain" != "regtest" ]; then
+    echo "Error: refusing to run against non-regtest chain: $chain" >&2
+    exit 1
+  fi
+  echo "$info" | jq '{chain, blocks}'
+}
+
 needs_funding() {
   local balance="$1"
   local target="$2"
@@ -40,8 +67,14 @@ needs_funding() {
     '($b * 100000000 | round) < (($t * 100000000 | round) + 1000000)' >/dev/null
 }
 
+AMOUNT_BTC=$(normalize_amount "$AMOUNT_BTC")
+if [[ ! "$FEE_RATE_SAT_VB" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Error: FEE_RATE_SAT_VB must be a positive integer, got: $FEE_RATE_SAT_VB" >&2
+  exit 1
+fi
+
 echo "[1/7] Checking regtest node..."
-"${CLI[@]}" getblockchaininfo | jq '{chain, blocks}'
+assert_regtest
 
 echo "[2/7] Ensuring descriptor wallets ($SENDER_WALLET, $RECEIVER_WALLET)..."
 ensure_wallet "$SENDER_WALLET"
@@ -93,7 +126,7 @@ if [ "$(echo "$ACCEPT" | jq -r '.[0].allowed')" != "true" ]; then
 fi
 TXID=$("${CLI[@]}" sendrawtransaction "$SIGNED_HEX")
 
-echo "[7/7] Mining 1 confirmation block and reading confirmed tx via txindex..."
+echo "[7/7] Mining 1 confirmation block and reading confirmed tx..."
 CONFIRM_ADDR=$("${CLI[@]}" -rpcwallet="$SENDER_WALLET" getnewaddress "mining" "bech32")
-"${CLI[@]}" generatetoaddress 1 "$CONFIRM_ADDR" >/dev/null
-"${CLI[@]}" getrawtransaction "$TXID" true | jq --arg fee "$FEE_BTC" --arg amt "$AMOUNT_BTC" --arg to "$RECIPIENT_ADDR" '{txid, vsize, weight, confirmations, amount_btc: $amt, fee_btc: $fee, recipient: $to}'
+BLOCK_HASH=$("${CLI[@]}" generatetoaddress 1 "$CONFIRM_ADDR" | jq -r '.[0]')
+"${CLI[@]}" getrawtransaction "$TXID" true "$BLOCK_HASH" | jq --arg fee "$FEE_BTC" --arg amt "$AMOUNT_BTC" --arg to "$RECIPIENT_ADDR" '{txid, vsize, weight, confirmations, amount_btc: $amt, fee_btc: $fee, recipient: $to}'

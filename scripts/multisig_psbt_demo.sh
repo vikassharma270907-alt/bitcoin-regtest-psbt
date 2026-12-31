@@ -38,12 +38,52 @@ ensure_wallet() {
   "${CLI[@]}" createwallet "$wallet" "$disable_priv" "$blank" "" false true >/dev/null
 }
 
+normalize_amount() {
+  local raw="$1"
+  if [[ "$raw" == .* ]]; then
+    raw="0$raw"
+  fi
+  if [[ ! "$raw" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "Error: invalid BTC amount: $1" >&2
+    exit 1
+  fi
+  if ! jq -en --argjson a "$raw" '$a > 0' >/dev/null; then
+    echo "Error: BTC amount must be > 0, got: $1" >&2
+    exit 1
+  fi
+  echo "$raw"
+}
+
+assert_regtest() {
+  local info chain
+  info=$("${CLI[@]}" getblockchaininfo)
+  chain=$(echo "$info" | jq -r '.chain')
+  if [ "$chain" != "regtest" ]; then
+    echo "Error: refusing to run against non-regtest chain: $chain" >&2
+    exit 1
+  fi
+  echo "$info" | jq '{chain, blocks}'
+}
+
 needs_funding() {
   local balance="$1"
   local target="$2"
   jq -en --argjson b "$balance" --argjson t "$target" \
     '($b * 100000000 | round) < (($t * 100000000 | round) + 1000000)' >/dev/null
 }
+
+SPEND_BTC=$(normalize_amount "$SPEND_BTC")
+if [[ ! "$FEE_RATE_SAT_VB" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Error: FEE_RATE_SAT_VB must be a positive integer, got: $FEE_RATE_SAT_VB" >&2
+  exit 1
+fi
+if [ "$COSIGNER_1" = "$COSIGNER_2" ] || [ "$COSIGNER_1" = "$COSIGNER_3" ] || [ "$COSIGNER_2" = "$COSIGNER_3" ]; then
+  echo "Error: COSIGNER_1, COSIGNER_2, and COSIGNER_3 must be distinct wallet names" >&2
+  exit 1
+fi
+
+echo "[0/7] Checking regtest node..."
+assert_regtest
 
 extract_bip84_expr() {
   local wallet="$1"
@@ -82,7 +122,7 @@ INT_CSUM=$("${CLI[@]}" getdescriptorinfo "$INT_RAW" | jq -r '.checksum')
 EXT_DESC="${EXT_RAW}#${EXT_CSUM}"
 INT_DESC="${INT_RAW}#${INT_CSUM}"
 
-EXISTING_DESCS=$("${CLI[@]}" -rpcwallet="$WATCH_WALLET" listdescriptors false | jq -r '.descriptors[].desc')
+EXISTING_DESCS=$("${CLI[@]}" -rpcwallet="$WATCH_WALLET" listdescriptors false | jq -r '.descriptors[] | select((.active // true) == true) | .desc')
 IMPORT_REQ='[]'
 if ! printf '%s\n' "$EXISTING_DESCS" | grep -Fxq "$EXT_DESC"; then
   IMPORT_REQ=$(echo "$IMPORT_REQ" | jq --arg d "$EXT_DESC" '. + [{desc: $d, active: true, internal: false, range: [0, 999], timestamp: "now"}]')
@@ -102,10 +142,10 @@ else
   echo "[3/7] Descriptors already present in $WATCH_WALLET (idempotent skip)."
 fi
 
-FUND_ADDR=$("${CLI[@]}" -rpcwallet="$WATCH_WALLET" getnewaddress "multisig_deposit" "bech32")
 BALANCE=$("${CLI[@]}" -rpcwallet="$WATCH_WALLET" getbalance)
 if needs_funding "$BALANCE" "$SPEND_BTC"; then
   echo "[4/7] Mining regtest blocks to fund 2-of-3 P2WSH address..."
+  FUND_ADDR=$("${CLI[@]}" -rpcwallet="$WATCH_WALLET" getnewaddress "multisig_deposit" "bech32")
   for _ in 1 2 3 4 5; do
     "${CLI[@]}" generatetoaddress 101 "$FUND_ADDR" >/dev/null
     BALANCE=$("${CLI[@]}" -rpcwallet="$WATCH_WALLET" getbalance)
@@ -155,5 +195,6 @@ fi
 
 echo "[7/7] Broadcasting 2-of-3 multisig transaction and mining confirmation..."
 TXID=$("${CLI[@]}" sendrawtransaction "$FINAL_HEX")
-"${CLI[@]}" generatetoaddress 1 "$FUND_ADDR" >/dev/null
-"${CLI[@]}" getrawtransaction "$TXID" true | jq --arg fee "$FEE_BTC" --arg amt "$SPEND_BTC" --arg to "$RECIPIENT_ADDR" --arg single "$SINGLE_COMPLETE" '{txid, vsize, weight, confirmations, single_sig_complete: ($single == "true"), spend_btc: $amt, fee_btc: $fee, recipient: $to}'
+CONFIRM_ADDR=$("${CLI[@]}" -rpcwallet="$COSIGNER_1" getnewaddress "mining" "bech32")
+BLOCK_HASH=$("${CLI[@]}" generatetoaddress 1 "$CONFIRM_ADDR" | jq -r '.[0]')
+"${CLI[@]}" getrawtransaction "$TXID" true "$BLOCK_HASH" | jq --arg fee "$FEE_BTC" --arg amt "$SPEND_BTC" --arg to "$RECIPIENT_ADDR" --arg single "$SINGLE_COMPLETE" '{txid, vsize, weight, confirmations, single_sig_complete: ($single == "true"), spend_btc: $amt, fee_btc: $fee, recipient: $to}'
