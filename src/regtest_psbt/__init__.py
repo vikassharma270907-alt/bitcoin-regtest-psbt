@@ -13,7 +13,7 @@ if TYPE_CHECKING:
         run_multisig_psbt_flow,
     )
     from regtest_psbt.raw_tx import RawTxResult, run_raw_tx_flow
-    from regtest_psbt.rpc import BitcoinRPCError, RPCConfig, RegtestRPC
+    from regtest_psbt.rpc import BitcoinRPCError, RegtestRPC, RPCConfig
 
 _EXPORTS: dict[str, tuple[str, str]] = {
     "BitcoinRPCError": ("regtest_psbt.rpc", "BitcoinRPCError"),
@@ -28,7 +28,18 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "run_multisig_psbt_flow": ("regtest_psbt.multisig", "run_multisig_psbt_flow"),
 }
 
-__all__ = list(_EXPORTS)
+__all__ = [
+    "BitcoinRPCError",
+    "MultisigPSBTResult",
+    "MultisigSetup",
+    "RPCConfig",
+    "RawTxResult",
+    "RegtestRPC",
+    "derive_multisig_descriptor",
+    "ensure_multisig_wallet",
+    "run_multisig_psbt_flow",
+    "run_raw_tx_flow",
+]
 
 
 def __getattr__(name: str) -> Any:

@@ -171,7 +171,7 @@ class RPCConfig:
     def resolve_auth_header(self) -> str:
         """Return an HTTP Basic Authorization header, preferring explicit env creds else cookie."""
         if self.user is not None and self.password is not None:
-            token = f"{self.user}:{self.password}".encode("utf-8")
+            token = f"{self.user}:{self.password}".encode()
         else:
             cookie = self.cookie_path.expanduser()
             try:

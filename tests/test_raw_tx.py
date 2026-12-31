@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from regtest_psbt.raw_tx import run_raw_tx_flow
-from regtest_psbt.rpc import BitcoinRPCError, RPCConfig, RegtestRPC
+from regtest_psbt.rpc import BitcoinRPCError, RegtestRPC, RPCConfig
 
 
 def test_rpc_config_cookie_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
