@@ -42,6 +42,18 @@ def test_rpc_config_rejects_partial_credentials(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.delenv("BITCOIN_RPC_PASS", raising=False)
     with pytest.raises(ValueError, match="both BITCOIN_RPC_USER and BITCOIN_RPC_PASS"):
         RPCConfig.from_env()
+    with pytest.raises(ValueError, match="both BITCOIN_RPC_USER and BITCOIN_RPC_PASS"):
+        RPCConfig(user="onlyuser")
+    with pytest.raises(ValueError, match="both BITCOIN_RPC_USER and BITCOIN_RPC_PASS"):
+        RPCConfig(password="onlypass")
+
+
+def test_public_exports_match_and_resolve() -> None:
+    import regtest_psbt
+
+    assert set(regtest_psbt.__all__) == set(regtest_psbt._EXPORTS)
+    for symbol in regtest_psbt.__all__:
+        assert getattr(regtest_psbt, symbol) is not None
 
 
 def test_rpc_config_rejects_invalid_port(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -74,7 +86,7 @@ def test_missing_cookie_and_directory_error(tmp_path: Path) -> None:
 
 
 def test_rpc_config_rejects_unsafe_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
-    for bad_host in ("127.0.0.1@attacker.example", "192.0.2.1", "example.com"):
+    for bad_host in ("127.0.0.1@attacker.example", "192.0.2.1", "example.com", "::1%lo"):
         monkeypatch.setenv("BITCOIN_RPC_HOST", bad_host)
         with pytest.raises(ValueError):
             RPCConfig.from_env()
@@ -114,6 +126,29 @@ def test_non_dict_json_rpc_error_raises_bitcoin_rpc_error(monkeypatch: pytest.Mo
         rpc.call("getblockchaininfo")
 
 
+def test_non_dict_json_response_raises_bitcoin_rpc_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    from regtest_psbt import rpc as rpc_mod
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    for raw_body in (b"[]", b'"ok"', b"null"):
+        monkeypatch.setattr(
+            rpc_mod._LOCAL_OPENER,
+            "open",
+            lambda *args, _body=raw_body, **kwargs: _FakeResp(_body),
+        )
+        rpc = RegtestRPC(RPCConfig(user="u", password="p"))
+        with pytest.raises(BitcoinRPCError, match="Expected JSON object response"):
+            rpc.call("getblockchaininfo")
+
+
 @pytest.mark.regtest
 def test_raw_tx_flow_idempotent_live(regtest_rpc: RegtestRPC) -> None:
     first = run_raw_tx_flow(
@@ -134,6 +169,7 @@ def test_raw_tx_flow_idempotent_live(regtest_rpc: RegtestRPC) -> None:
     assert len(first.txid) == 64
     assert first.confirmations >= 1
     assert first.vsize > 0
+    assert first.psbt_version == 2
     assert first.recipient_address.startswith("bcrt1q")
     assert first.change_address.startswith("bcrt1q")
 

@@ -28,6 +28,7 @@ class RawTxResult:
     fee_btc: str
     fee_rate_sat_vb: int
     vsize: int
+    psbt_version: int
     psbt_base64: str
     signed_hex: str
     block_hash: str
@@ -81,6 +82,7 @@ def run_raw_tx_flow(
     )
     unsigned_psbt: str = funded["psbt"]
     fee_btc = Decimal(str(funded["fee"]))
+    psbt_version = int(client.call("decodepsbt", unsigned_psbt).get("psbt_version", 0))
 
     processed = sender.call("walletprocesspsbt", unsigned_psbt, True, "ALL", True, False)
     finalized = client.call("finalizepsbt", processed["psbt"])
@@ -97,7 +99,7 @@ def run_raw_tx_flow(
     mined_blocks = sender.mine_blocks(1)
     block_hash = mined_blocks[0]
 
-    confirmed = client.call("getrawtransaction", txid, True)
+    confirmed = client.call("getrawtransaction", txid, True, block_hash)
     confirmations = int(confirmed.get("confirmations", 0))
     if confirmations < 1:
         raise RuntimeError(f"Expected >= 1 confirmation for {txid}, got {confirmations}")
@@ -112,6 +114,7 @@ def run_raw_tx_flow(
         fee_btc=format(fee_btc, "f"),
         fee_rate_sat_vb=fee_rate_sat_vb,
         vsize=int(decoded["vsize"]),
+        psbt_version=psbt_version,
         psbt_base64=unsigned_psbt,
         signed_hex=signed_hex,
         block_hash=block_hash,
