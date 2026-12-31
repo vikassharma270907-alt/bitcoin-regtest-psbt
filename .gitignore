@@ -1,0 +1,35 @@
+# Local study & prep notes (never commit)
+notes/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets & local Bitcoin state
+.env
+.env.*
+.cookie
+*.wallet
+wallet.dat
+bitcoin.conf
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

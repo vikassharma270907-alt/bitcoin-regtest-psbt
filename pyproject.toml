@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bitcoin-regtest-psbt"
+version = "0.1.0"
+description = "Zero-runtime-dependency Bitcoin Core 32.1 regtest toolkit for descriptor wallets, raw transactions, and 2-of-3 P2WSH multisig PSBTs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Vikas Sharma" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+regtest-raw-tx = "regtest_psbt.raw_tx:main"
+regtest-multisig-psbt = "regtest_psbt.multisig:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+  "regtest: requires a live Bitcoin Core 32.1 regtest node",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
